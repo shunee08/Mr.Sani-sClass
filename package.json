@@ -12,7 +12,7 @@
     "vercel:dev": "vercel dev"
   },
   "engines": {
-    "node": "22.x"
+    "node": "26.x"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
