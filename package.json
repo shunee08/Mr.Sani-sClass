@@ -1,0 +1,21 @@
+{
+  "name": "mr-sanis-class-nodejs-google-workspace",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Latihan migrasi GAS ke Node.js dengan Google Sheets sebagai database dan Google Drive sebagai file storage",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "drive:folder": "node scripts/create-drive-folder.js",
+    "drive:upload": "node scripts/upload-to-drive.js",
+    "vercel:dev": "vercel dev"
+  },
+  "engines": {
+    "node": "22.x"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "googleapis": "^191.0.0"
+  }
+}
