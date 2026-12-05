@@ -5,8 +5,8 @@
   "description": "Latihan migrasi GAS ke Node.js dengan Google Sheets sebagai database dan Google Drive sebagai file storage",
   "main": "server.js",
   "scripts": {
-    "start": "node local-server.js",
-    "dev": "node --watch local-server.js",
+    "start": "node server.js",
+    "dev": "node --watch server.js",
     "drive:folder": "node scripts/create-drive-folder.js",
     "drive:upload": "node scripts/upload-to-drive.js",
     "vercel:dev": "vercel dev"

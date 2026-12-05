@@ -1,6 +1,6 @@
 'use strict';
 
-const { handleRequest, ensureGoogleBackends } = require('../local-server');
+const { handleRequest, ensureGoogleBackends } = require('../server');
 
 /**
  * Vercel dynamic API route:
