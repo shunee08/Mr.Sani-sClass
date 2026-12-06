@@ -775,7 +775,6 @@ function getStudentDashboard(token) {
 
   const tugasResult = [];
   const nilaiResult = [];
-  let gradedScoreSum = 0;
   let gradedScoreCount = 0;
 
   tugas.forEach(function(task) {
@@ -803,11 +802,15 @@ function getStudentDashboard(token) {
         nilai: submission.nilai === null ? 'Menunggu' : submission.nilai
       });
       if (submission.nilai !== null && !isNaN(Number(submission.nilai))) {
-        gradedScoreSum += Number(submission.nilai);
         gradedScoreCount++;
       }
     }
   });
+
+  // Gunakan kalkulator nilai yang sama dengan dashboard guru agar
+  // Weighted Task Average siswa dan guru selalu identik.
+  // Attendance Bonus tetap dihitung terpisah dari averageTaskScore.
+  const scoreSummary = calculateFinalScore_(submissions, tugas, attendance.bonusPercentage);
 
   // ----------------------------------------------------
   // QUOTE
@@ -836,7 +839,7 @@ function getStudentDashboard(token) {
     materi: materi,
     tugas: tugasResult,
     nilai: nilaiResult,
-    averageTaskScore: gradedScoreCount ? Math.round((gradedScoreSum / gradedScoreCount) * 100) / 100 : null,
+    averageTaskScore: scoreSummary.averageScore,
     totalGradedTasks: gradedScoreCount,
     totalSubmittedTasks: nilaiResult.length,
     quote: quote
