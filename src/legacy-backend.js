@@ -17,16 +17,22 @@ const APP_TIMEZONE = 'Asia/Jakarta';
 // ------------------------------------------------------
 // BOBOT NILAI AKHIR
 // ------------------------------------------------------
-// Nilai tugas = 70%
-// Kehadiran   = 30%
-//
-// Contoh jika ingin 50:50:
-// SCORE_WEIGHT = 0.50
-// ATTENDANCE_WEIGHT = 0.50
+// Bobot kategori tugas adalah bobot akhir dalam skala 100.
+// Total kategori tugas = 95%; bonus kehadiran = 5%.
+// Jika kategori tidak digunakan / belum memiliki nilai yang layak dihitung,
+// bobot kategori aktif dinormalisasi secara proporsional agar tetap berjumlah 95%.
 // ------------------------------------------------------
 
-const SCORE_WEIGHT = 0.70;
-const ATTENDANCE_WEIGHT = 0.30;
+const SCORE_WEIGHT = 0.95;
+const ATTENDANCE_WEIGHT = 0.05;
+const TASK_CATEGORY_WEIGHTS = {
+  'Exercise': 0.10,
+  'Daily Assessment': 0.20,
+  'Practice': 0.25,
+  'Quiz': 0.05,
+  'Mid-Term Assessment': 0.15,
+  'Final Assessment': 0.20
+};
 
 // ======================================================
 // SPREADSHEET HELPERS
@@ -455,14 +461,20 @@ function summarizeAttendance_(totalPertemuan, absence) {
     }
   });
   const hadir = Math.max(0, totalPertemuan - sakit - izin - alpa);
+  // Persentase presensi aktual tetap menghitung Sakit/Izin sebagai tidak hadir.
   const percentage = totalPertemuan > 0 ? Math.round((hadir / totalPertemuan) * 100) : 0;
+  // Bonus hanya berkurang karena Alpa. Sakit dan Izin tidak mengurangi bonus.
+  const bonusPercentage = totalPertemuan > 0
+    ? Math.round(((totalPertemuan - Math.min(alpa, totalPertemuan)) / totalPertemuan) * 10000) / 100
+    : 100;
   return {
     totalPertemuan: totalPertemuan,
     hadir: hadir,
     sakit: sakit,
     izin: izin,
     alpa: alpa,
-    percentage: percentage
+    percentage: percentage,
+    bonusPercentage: bonusPercentage
   };
 }
 
@@ -506,29 +518,119 @@ function readScoreMap_(students, tasks) {
   return map;
 }
 
-function sumScores_(own, tasks) {
-  let sum = 0;
-  tasks.forEach(function(task) {
-    const score = own[task.id_tugas];
-    if (score !== null && score !== undefined && !isNaN(Number(score))) {
-      sum += Number(score);
-    }
-  });
-  return sum;
+function normalizeTaskType_(rawType) {
+  const value = clean(rawType).toLowerCase();
+  const types = Object.keys(TASK_CATEGORY_WEIGHTS);
+  for (let i = 0; i < types.length; i++) {
+    if (types[i].toLowerCase() === value) return types[i];
+  }
+  // Backward compatibility untuk tugas lama yang belum memiliki jenis.
+  return 'Exercise';
 }
 
-// Penyebut = SELURUH tugas di sheet Tugas (bukan hanya yang sudah dinilai).
-// Nilai akhir = rata-rata tugas x SCORE_WEIGHT + kehadiran x ATTENDANCE_WEIGHT.
-function calculateFinalScore_(sumScores, totalTasks, attendancePercentage) {
+// own dapat berupa map nilai (number/null) atau map submission ({ nilai, ... }).
+// Properti yang tidak ada berarti belum mengumpulkan; properti bernilai null
+// berarti sudah mengumpulkan tetapi belum dinilai.
+function calculateFinalScore_(own, tasks, attendanceBonusPercentage) {
+  own = own || {};
+  tasks = tasks || [];
+  const categories = {};
+  Object.keys(TASK_CATEGORY_WEIGHTS).forEach(function(type) {
+    categories[type] = {
+      type: type,
+      baseWeight: TASK_CATEGORY_WEIGHTS[type],
+      averageScore: null,
+      effectiveWeight: 0,
+      contribution: 0,
+      eligibleTasks: 0,
+      gradedTasks: 0,
+      overdueMissingTasks: 0,
+      pendingTasks: 0,
+      sum: 0
+    };
+  });
+
+  tasks.forEach(function(task) {
+    const type = normalizeTaskType_(task.jenis_tugas);
+    const category = categories[type];
+    const hasSubmission = Object.prototype.hasOwnProperty.call(own, task.id_tugas);
+    const entry = own[task.id_tugas];
+    const rawScore = entry && typeof entry === 'object' && Object.prototype.hasOwnProperty.call(entry, 'nilai')
+      ? entry.nilai
+      : entry;
+    const parsedScore = parseScore_(rawScore);
+    const hasValidGrade = parsedScore !== null && Number.isFinite(Number(parsedScore));
+
+    if (hasValidGrade) {
+      category.sum += Number(parsedScore);
+      category.eligibleTasks++;
+      category.gradedTasks++;
+    } else if (!hasSubmission && task.isExpired) {
+      // Tugas yang sudah melewati deadline dan tidak dikumpulkan dihitung 0.
+      category.eligibleTasks++;
+      category.overdueMissingTasks++;
+    } else {
+      // Belum jatuh tempo atau sudah dikumpulkan tetapi belum dinilai.
+      category.pendingTasks++;
+    }
+  });
+
+  let activeWeightTotal = 0;
+  Object.keys(categories).forEach(function(type) {
+    const category = categories[type];
+    if (category.eligibleTasks > 0) {
+      category.averageScore = Math.round((category.sum / category.eligibleTasks) * 100) / 100;
+      activeWeightTotal += category.baseWeight;
+    }
+  });
+
   let averageScore = null;
-  let finalScore = null;
-  if (totalTasks > 0) {
-    averageScore = Math.round((sumScores / totalTasks) * 100) / 100;
-    finalScore = Math.round((averageScore * SCORE_WEIGHT + attendancePercentage * ATTENDANCE_WEIGHT) * 100) / 100;
+  let taskContribution = null;
+  if (activeWeightTotal > 0) {
+    let totalCategoryContribution = 0;
+    Object.keys(categories).forEach(function(type) {
+      const category = categories[type];
+      if (category.averageScore === null) return;
+      // Normalisasi hanya pada kategori yang sudah memiliki tugas yang layak dihitung.
+      category.effectiveWeight = (category.baseWeight / activeWeightTotal) * SCORE_WEIGHT;
+      category.contribution = Math.round(category.averageScore * category.effectiveWeight * 100) / 100;
+      totalCategoryContribution += category.contribution;
+    });
+    // Kontribusi tugas sama dengan jumlah kontribusi kategori pada tabel rincian.
+    taskContribution = Math.round(totalCategoryContribution * 100) / 100;
+    averageScore = Math.round((taskContribution / SCORE_WEIGHT) * 100) / 100;
   }
+
+  const safeAttendanceBonus = Number.isFinite(Number(attendanceBonusPercentage))
+    ? Math.max(0, Math.min(100, Number(attendanceBonusPercentage)))
+    : 100;
+  const attendanceContribution = Math.round(safeAttendanceBonus * ATTENDANCE_WEIGHT * 100) / 100;
+  const finalScore = averageScore === null
+    ? null
+    : Math.round((taskContribution + attendanceContribution) * 100) / 100;
+
+  const categoryResults = Object.keys(categories).map(function(type) {
+    const category = categories[type];
+    return {
+      type: category.type,
+      baseWeight: Math.round(category.baseWeight * 10000) / 100,
+      effectiveWeight: Math.round(category.effectiveWeight * 10000) / 100,
+      averageScore: category.averageScore,
+      contribution: category.averageScore === null ? null : category.contribution,
+      eligibleTasks: category.eligibleTasks,
+      gradedTasks: category.gradedTasks,
+      overdueMissingTasks: category.overdueMissingTasks,
+      pendingTasks: category.pendingTasks
+    };
+  });
+
   return {
     averageScore: averageScore,
-    finalScore: finalScore
+    finalScore: finalScore,
+    taskContribution: taskContribution,
+    attendanceBonusPercentage: safeAttendanceBonus,
+    attendanceContribution: attendanceContribution,
+    categories: categoryResults
   };
 }
 // ======================================================
@@ -563,8 +665,35 @@ function getAllMaterials() {
 // TASKS
 // ======================================================
 
+// Tambahkan kolom Jenis Tugas tanpa menggeser / mengubah kolom lama.
+// Tugas historis yang belum memiliki jenis diberi default Exercise.
+function ensureTaskTypeColumn_() {
+  const sheet = getSheet('Tugas');
+  const lastColumn = Math.max(sheet.getLastColumn(), 6);
+  const headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0];
+  let column = headers.findIndex(function(header) {
+    return clean(header).toLowerCase() === 'jenis tugas';
+  }) + 1;
+  if (!column) {
+    column = lastColumn + 1;
+    sheet.getRange(1, column).setValue('Jenis Tugas');
+  }
+  const lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    const ids = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    const types = sheet.getRange(2, column, lastRow - 1, 1).getValues();
+    for (let i = 0; i < ids.length; i++) {
+      if (clean(ids[i][0]) && !clean(types[i][0])) {
+        sheet.getRange(i + 2, column).setValue('Exercise');
+      }
+    }
+  }
+  return column;
+}
+
 function getAllTasks() {
   const sheet = getSheet('Tugas');
+  const taskTypeColumn = ensureTaskTypeColumn_();
   const data = sheet.getDataRange().getValues();
   const result = [];
   const todayISO = Utilities.formatDate(new Date(), APP_TIMEZONE, 'yyyy-MM-dd');
@@ -584,6 +713,7 @@ function getAllTasks() {
       pertemuan: pertemuan,
       judul: judul,
       deskripsi: deskripsi,
+      jenis_tugas: normalizeTaskType_(data[i][taskTypeColumn - 1]),
       deadline: formatDate(data[i][4]),
       deadlineISO: formatDate(data[i][4], 'yyyy-MM-dd'),
       isExpired: !!formatDate(data[i][4], 'yyyy-MM-dd') && formatDate(data[i][4], 'yyyy-MM-dd') < todayISO,
@@ -657,6 +787,7 @@ function getStudentDashboard(token) {
       pertemuan: task.pertemuan,
       judul: task.judul,
       deskripsi: task.deskripsi,
+      jenis_tugas: task.jenis_tugas,
       deadline: task.deadline,
       status: task.status,
       isSubmitted: isSubmitted,
@@ -725,6 +856,8 @@ function createTask(token, payload) {
   const pertemuan = clean(payload.pertemuan);
   const judul = clean(payload.judul);
   const deskripsi = clean(payload.deskripsi);
+  const jenisTugasInput = clean(payload.jenis_tugas);
+  const jenisTugas = normalizeTaskType_(jenisTugasInput);
   const deadline = parseInputDate(clean(payload.deadline));
   let idTugas = clean(payload.id_tugas);
   const statusRaw = clean(payload.status).toLowerCase();
@@ -733,11 +866,18 @@ function createTask(token, payload) {
   if (!judul || !pertemuan || !deadline) {
     return { success: false, message: 'Pertemuan, judul tugas, dan deadline wajib diisi.' };
   }
+  const isValidTaskType = Object.keys(TASK_CATEGORY_WEIGHTS).some(function(type) {
+    return type.toLowerCase() === jenisTugasInput.toLowerCase();
+  });
+  if (!isValidTaskType) {
+    return { success: false, message: 'Jenis tugas wajib dipilih dari daftar yang tersedia.' };
+  }
   if (!idTugas) {
     idTugas = 'TGS-' + Date.now();
   }
 
   const sheet = getSheet('Tugas');
+  const taskTypeColumn = ensureTaskTypeColumn_();
   const data = sheet.getDataRange().getValues();
   for (let i = 1; i < data.length; i++) {
     if (clean(data[i][0]) === idTugas) {
@@ -745,7 +885,10 @@ function createTask(token, payload) {
     }
   }
 
-  sheet.appendRow([idTugas, pertemuan, judul, deskripsi, deadline, status]);
+  const newRow = [idTugas, pertemuan, judul, deskripsi, deadline, status];
+  while (newRow.length < taskTypeColumn) newRow.push('');
+  newRow[taskTypeColumn - 1] = jenisTugas;
+  sheet.appendRow(newRow);
   return { success: true, message: 'Tugas berhasil ditambahkan.', id_tugas: idTugas };
 }
 
@@ -814,6 +957,7 @@ function getTeacherTaskPanel(token) {
       pertemuan: task.pertemuan,
       judul: task.judul,
       deskripsi: task.deskripsi,
+      jenis_tugas: task.jenis_tugas,
       deadline: task.deadline,
       deadlineISO: task.deadlineISO,
       isExpired: task.isExpired,
@@ -1079,6 +1223,7 @@ function getTeacherStudentScores(token, studentId) {
     scores.push({
       tanggal: submission.tanggal,
       judul: task.judul,
+      jenis_tugas: task.jenis_tugas,
       id_tugas: task.id_tugas,
       pertemuan: task.pertemuan,
       nilai: numericScore,
@@ -1086,9 +1231,9 @@ function getTeacherStudentScores(token, studentId) {
     });
   });
 
-  // Rata-rata dan nilai akhir: lihat calculateFinalScore_
+  // Nilai kategori dan nilai akhir dihitung terpisah per jenis tugas.
   const attendanceScore = attendance.percentage;
-  const computed = calculateFinalScore_(sumScores, tasks.length, attendanceScore);
+  const computed = calculateFinalScore_(submissions, tasks, attendance.bonusPercentage);
   const averageScore = computed.averageScore;
   const finalScore = computed.finalScore;
 
@@ -1099,12 +1244,17 @@ function getTeacherStudentScores(token, studentId) {
     scores: scores,
     averageScore: averageScore,
     attendanceScore: attendanceScore,
+    attendanceBonusPercentage: computed.attendanceBonusPercentage,
+    attendanceContribution: computed.attendanceContribution,
+    taskContribution: computed.taskContribution,
+    categoryScores: computed.categories,
     finalScore: finalScore,
     totalGraded: totalGraded,
     totalSubmitted: totalSubmitted,
     totalNotSubmitted: totalNotSubmitted,
     scoreWeight: SCORE_WEIGHT,
-    attendanceWeight: ATTENDANCE_WEIGHT
+    attendanceWeight: ATTENDANCE_WEIGHT,
+    categoryWeights: TASK_CATEGORY_WEIGHTS
   };
 }
 
@@ -1135,7 +1285,7 @@ function getTeacherClassScores(token, className) {
 
   const result = students.map(function(student) {
     const absence = summarizeAttendance_(attendance.meetings.length, attendance.absences[student.id]);
-    const score = calculateFinalScore_(sumScores_(scoreMap[student.id], tasks), tasks.length, absence.percentage);
+    const score = calculateFinalScore_(scoreMap[student.id], tasks, absence.bonusPercentage);
     return {
       id: student.id,
       nama: student.nama,
@@ -1143,6 +1293,7 @@ function getTeacherClassScores(token, className) {
       finalScore: score.finalScore,
       averageScore: score.averageScore,
       attendancePercentage: absence.percentage,
+      attendanceBonusPercentage: score.attendanceBonusPercentage,
       sakit: absence.sakit,
       izin: absence.izin,
       alpa: absence.alpa
@@ -1414,6 +1565,7 @@ function initializeSheets() {
     }
   });
   ensureAttendanceDetailColumn_();
+  ensureTaskTypeColumn_();
 
   return 'Sheet berhasil diperiksa/dibuat.';
 }
@@ -1832,33 +1984,41 @@ function exportScoreSheet_(kelas) {
   const scoreMap = readScoreMap_(students, tasks);
 
   const header = ['No', 'ID Siswa', 'Nama'].concat(tasks.map(function(task) {
-    return task.judul || task.id_tugas;
-  })).concat(['Rata-rata Tugas', 'Kehadiran (%)', 'Nilai Akhir']);
+    return '[' + task.jenis_tugas + '] ' + (task.judul || task.id_tugas);
+  })).concat(['Rata-rata Tugas Berbobot', 'Kehadiran Aktual (%)', 'Kelayakan Bonus (%)', 'Kontribusi Tugas', 'Bonus Kehadiran', 'Nilai Akhir']);
   const rows = [header];
 
   students.forEach(function(student, index) {
     const own = scoreMap[student.id];
     const absence = summarizeAttendance_(attendance.meetings.length, attendance.absences[student.id]);
-    const score = calculateFinalScore_(sumScores_(own, tasks), tasks.length, absence.percentage);
+    const score = calculateFinalScore_(own, tasks, absence.bonusPercentage);
     const scores = tasks.map(function(task) {
+      const hasSubmission = Object.prototype.hasOwnProperty.call(own, task.id_tugas);
       const value = own[task.id_tugas];
-      return value === null || value === undefined || isNaN(Number(value)) ? '' : value;
+      if (!hasSubmission && task.isExpired) return 0;
+      return value === null || value === undefined || !Number.isFinite(Number(value)) ? '' : value;
     });
     rows.push([index + 1, student.id, student.nama].concat(scores).concat([
       score.averageScore === null ? '' : score.averageScore,
       absence.percentage,
+      score.attendanceBonusPercentage,
+      score.taskContribution === null ? '' : score.taskContribution,
+      score.attendanceContribution,
       score.finalScore === null ? '' : score.finalScore
     ]));
   });
 
   rows.push([]);
-  rows.push(['Nilai Akhir = Rata-rata Tugas x ' + Math.round(SCORE_WEIGHT * 100) + '% + Kehadiran x ' + Math.round(ATTENDANCE_WEIGHT * 100) + '%. Tugas yang belum dinilai dihitung 0 pada rata-rata.']);
+  rows.push(['Bobot kategori tugas: Exercise 10%; Daily Assessment 20%; Practice 25%; Quiz 5%; Mid-Term Assessment 15%; Final Assessment 20%. Total tugas 95%; Attendance Bonus 5%.']);
+  rows.push(['Kategori yang belum memiliki tugas layak hitung dinormalisasi proporsional ke total bobot tugas 95%. Tugas yang sudah dikumpulkan tetapi belum dinilai / belum melewati deadline tidak dihitung; tugas yang lewat deadline dan belum dikumpulkan dihitung 0.']);
+  rows.push(['Attendance Bonus = ((Total Pertemuan - Alpa) / Total Pertemuan) x 100 x 5%. Sakit dan Izin tidak mengurangi bonus.']);
 
   return {
     name: safeSheetName_('Nilai ' + kelas),
     rows: rows
   };
 }
+
 function exportGuidanceSheet_(className) {
   const list = readGuidance_(className);
 

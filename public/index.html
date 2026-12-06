@@ -506,6 +506,9 @@ tailwind.config = {
                       ID Tugas
                     </th>
                     <th class="p-4">
+                      Jenis Tugas
+                    </th>
+                    <th class="p-4">
                       Pertemuan
                     </th>
                     <th class="p-4">
@@ -694,6 +697,17 @@ tailwind.config = {
                   <input type="text" id="task-form-meeting" required placeholder="Contoh: Pertemuan 1" class="w-full px-4 py-3 rounded-xl border border-slate-200 outline-none focus:ring-2 focus:ring-indigo-200">
                 </div>
                 <div>
+                  <label class="block text-sm font-medium mb-2">Jenis Tugas</label>
+                  <select id="task-form-type" required class="w-full px-4 py-3 rounded-xl border border-slate-200 bg-white outline-none focus:ring-2 focus:ring-indigo-200">
+                    <option value="Exercise">Exercise (10%)</option>
+                    <option value="Daily Assessment">Daily Assessment (20%)</option>
+                    <option value="Practice">Practice (25%)</option>
+                    <option value="Quiz">Quiz (5%)</option>
+                    <option value="Mid-Term Assessment">Mid-Term Assessment (15%)</option>
+                    <option value="Final Assessment">Final Assessment (20%)</option>
+                  </select>
+                </div>
+                <div>
                   <label class="block text-sm font-medium mb-2">Deadline</label>
                   <input type="date" id="task-form-deadline" required class="w-full px-4 py-3 rounded-xl border border-slate-200 outline-none focus:ring-2 focus:ring-indigo-200">
                 </div>
@@ -844,7 +858,7 @@ tailwind.config = {
                 <div class="flex items-center justify-between">
                   <div>
                     <p class="text-xs text-slate-400">
-                      Rata-rata Tugas
+                      Rata-rata Berbobot
                     </p>
                     <p id="score-average" class="text-3xl font-bold text-primary mt-1">
                       -
@@ -893,8 +907,23 @@ tailwind.config = {
                   </div>
                 </div>
                 <p id="score-final-formula" class="text-xs text-white/60 mt-3">
-                  70% tugas + 30% kehadiran
+                  Bobot tugas aktif maksimal 95% + bonus kehadiran maksimal 5%
                 </p>
+              </div>
+            </div>
+            <!-- CATEGORY SCORE BREAKDOWN -->
+            <div class="bg-white rounded-[24px] border border-slate-100 shadow-sm overflow-hidden mt-4">
+              <div class="p-5 border-b border-slate-100">
+                <h4 class="font-bold">Rincian Bobot Penilaian</h4>
+                <p class="text-xs text-slate-400 mt-1">Bobot kategori aktif dinormalisasi proporsional hingga maksimal 95%; bonus kehadiran maksimal 5%.</p>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left">
+                  <thead class="bg-slate-50 text-xs text-slate-500 uppercase">
+                    <tr><th class="p-4">Kategori</th><th class="p-4">Bobot Efektif</th><th class="p-4">Rata-rata</th><th class="p-4">Kontribusi</th><th class="p-4">Status</th></tr>
+                  </thead>
+                  <tbody id="score-category-breakdown" class="divide-y divide-slate-100 text-sm"></tbody>
+                </table>
               </div>
             </div>
             <!-- ATTENDANCE DETAIL -->
@@ -966,6 +995,9 @@ tailwind.config = {
                       </th>
                       <th class="p-4">
                         Judul Tugas
+                      </th>
+                      <th class="p-4">
+                        Jenis
                       </th>
                       <th class="p-4">
                         Nilai
@@ -1899,7 +1931,7 @@ function renderStudentTasks(tasks) {
   if (!tasks || tasks.length === 0) {
     desktop.innerHTML = `
       <tr>
-        <td colspan="6" class="p-8 text-center text-slate-400">
+        <td colspan="7" class="p-8 text-center text-slate-400">
           Belum ada tugas.
         </td>
       </tr>
@@ -1915,6 +1947,9 @@ function renderStudentTasks(tasks) {
               <span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 text-xs font-semibold">
                 ${escapeHtml(task.id_tugas)}
               </span>
+            </td>
+            <td class="p-4">
+              <span class="inline-flex px-2.5 py-1 rounded-lg bg-indigo-50 text-primary text-xs font-semibold">${escapeHtml(task.jenis_tugas || 'Exercise')}</span>
             </td>
             <td class="p-4 text-slate-500">
               ${escapeHtml(task.pertemuan)}
@@ -1946,6 +1981,7 @@ function renderStudentTasks(tasks) {
                 <h4 class="font-bold text-slate-800 mt-1">
                   ${escapeHtml(task.judul)}
                 </h4>
+                <span class="inline-flex mt-2 px-2.5 py-1 rounded-lg bg-indigo-50 text-primary text-[10px] font-semibold">${escapeHtml(task.jenis_tugas || 'Exercise')}</span>
               </div>
               ${task.isExpired ? `
                     <span class="h-fit px-2.5 py-1 rounded-full bg-red-50 text-red-600 text-[10px] font-semibold">EXPIRED</span>
@@ -2247,6 +2283,7 @@ function renderTeacherTaskPanel(data) {
           <div class="min-w-0">
             <p class="text-xs font-semibold text-primary">${escapeHtml(task.id_tugas)} • ${escapeHtml(task.pertemuan)}</p>
             <h4 class="font-bold text-slate-800 mt-1">${escapeHtml(task.judul)}</h4>
+            <span class="inline-flex mt-2 px-2.5 py-1 rounded-lg bg-indigo-50 text-primary text-[10px] font-semibold">${escapeHtml(task.jenis_tugas || 'Exercise')}</span>
           </div>
           <span class="shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold ${statusClass}">${statusLabel}</span>
         </div>
@@ -2263,7 +2300,7 @@ function renderTeacherTaskPanel(data) {
   }).join('');
 
   selector.innerHTML = '<option value="">-- Pilih Tugas --</option>' + tasks.map(function(task) {
-    return '<option value="' + escapeHtml(task.id_tugas) + '">' + escapeHtml(task.judul) + ' (' + escapeHtml(task.id_tugas) + ')</option>';
+    return '<option value="' + escapeHtml(task.id_tugas) + '">[' + escapeHtml(task.jenis_tugas || 'Exercise') + '] ' + escapeHtml(task.judul) + ' (' + escapeHtml(task.id_tugas) + ')</option>';
   }).join('');
   selector.value = tasks.some(function(task) { return task.id_tugas === previousTask; }) ? previousTask : '';
 
@@ -2379,6 +2416,7 @@ function submitCreateTask(event) {
     pertemuan: document.getElementById('task-form-meeting').value.trim(),
     judul: document.getElementById('task-form-title').value.trim(),
     deskripsi: document.getElementById('task-form-description').value.trim(),
+    jenis_tugas: document.getElementById('task-form-type').value,
     deadline: document.getElementById('task-form-deadline').value,
     status: document.getElementById('task-form-status').value
   };
@@ -2720,7 +2758,38 @@ function renderTeacherStudentScores(data) {
 
   document
     .getElementById('score-attendance-detail')
-    .textContent = data.attendance.hadir + ' / ' + data.attendance.totalPertemuan + ' meeting';
+    .textContent = data.attendance.hadir + ' / ' + data.attendance.totalPertemuan + ' hadir aktual • bonus ' + data.attendanceBonusPercentage + '%';
+
+  // ----------------------------------------------
+  // Category breakdown
+  // ----------------------------------------------
+
+  const breakdown = document.getElementById('score-category-breakdown');
+  const categoryRows = (data.categoryScores || []).map(function(category) {
+    const hasScore = category.averageScore !== null && category.averageScore !== undefined;
+    const status = hasScore
+      ? category.eligibleTasks + ' dihitung' + (category.overdueMissingTasks ? ' • ' + category.overdueMissingTasks + ' terlambat/tidak dikumpulkan' : '') + (category.pendingTasks ? ' • ' + category.pendingTasks + ' menunggu' : '')
+      : (category.pendingTasks ? category.pendingTasks + ' menunggu' : 'Belum digunakan');
+    return `
+      <tr>
+        <td class="p-4 font-medium">${escapeHtml(category.type)}</td>
+        <td class="p-4">${hasScore ? category.effectiveWeight.toFixed(2) + '%' : '-'}</td>
+        <td class="p-4">${hasScore ? category.averageScore : '-'}</td>
+        <td class="p-4 font-semibold">${hasScore ? category.contribution.toFixed(2) : '-'}</td>
+        <td class="p-4 text-xs text-slate-500">${escapeHtml(status)}</td>
+      </tr>
+    `;
+  }).join('');
+  const attendanceRow = `
+    <tr class="bg-slate-50">
+      <td class="p-4 font-semibold">Attendance Bonus</td>
+      <td class="p-4">5.00%</td>
+      <td class="p-4">${data.attendanceBonusPercentage}%</td>
+      <td class="p-4 font-semibold">${Number(data.attendanceContribution || 0).toFixed(2)}</td>
+      <td class="p-4 text-xs text-slate-500">Sakit/Izin tidak mengurangi bonus; Alpa mengurangi</td>
+    </tr>
+  `;
+  breakdown.innerHTML = categoryRows + attendanceRow;
 
   // ----------------------------------------------
   // Final
@@ -2730,8 +2799,7 @@ function renderTeacherStudentScores(data) {
 
   document
     .getElementById('score-final-formula')
-    .textContent = Math.round(data.scoreWeight * 100) + '% tugas + ' + Math.round(data.attendanceWeight * 100) +
-    '% kehadiran';
+    .textContent = 'Bobot tugas aktif maksimal 95% + bonus kehadiran maksimal 5%';
 
   // ----------------------------------------------
   // Attendance detail
@@ -2759,7 +2827,7 @@ function renderTeacherStudentScores(data) {
   if (!data.scores || data.scores.length === 0) {
     container.innerHTML = `
       <tr>
-        <td colspan="3" class="p-8 text-center text-slate-400">
+        <td colspan="4" class="p-8 text-center text-slate-400">
           Siswa belum mengumpulkan tugas.
         </td>
       </tr>
@@ -2827,6 +2895,9 @@ function renderTeacherStudentScores(data) {
                 • Pertemuan
                 ${escapeHtml(score.pertemuan)}
               </p>
+            </td>
+            <td class="p-4 text-slate-500">
+              ${escapeHtml(score.jenis_tugas || 'Exercise')}
             </td>
             <td class="p-4">
               ${scoreContent}
